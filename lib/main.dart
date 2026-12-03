@@ -1,66 +1,143 @@
-import 'package:chewie/chewie.dart';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
-import 'package:video_player/video_player.dart';
+import 'package:flutter/services.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const SportsLiveApp());
+import 'strings.dart';
 
-class Channel {
-  final String name;
-  final String category;
-  final List<String> servers;
+const Color kPrimary = Color(0xFF4338CA);
 
-  const Channel({
-    required this.name,
-    required this.category,
-    required this.servers,
-  });
+class ScanItem {
+  final String text;
+  final DateTime time;
+  ScanItem(this.text, this.time);
+
+  Map<String, dynamic> toJson() => {'t': text, 'd': time.toIso8601String()};
+  factory ScanItem.fromJson(Map<String, dynamic> j) =>
+      ScanItem(j['t'] as String, DateTime.parse(j['d'] as String));
 }
 
-// এখানে এখন শুধু পাবলিক টেস্ট স্ট্রিম আছে।
-// নিজের বৈধ/লাইসেন্স করা স্ট্রিম পেলে এই লিংকগুলো বদলে দিন।
-const List<Channel> channels = [
-  Channel(
-    name: 'Demo Channel 1',
-    category: 'Cricket',
-    servers: [
-      'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-      'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8',
-    ],
-  ),
-  Channel(
-    name: 'Demo Channel 2',
-    category: 'Football',
-    servers: [
-      'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8',
-      'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
-    ],
-  ),
-  Channel(
-    name: 'Demo Channel 3',
-    category: 'Football',
-    servers: [
-      'https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8',
-    ],
-  ),
-];
+class AppState extends ChangeNotifier {
+  String lang = 'en';
+  List<ScanItem> history = [];
+  late SharedPreferences _prefs;
 
-class SportsLiveApp extends StatelessWidget {
-  const SportsLiveApp({super.key});
+  Future<void> load() async {
+    _prefs = await SharedPreferences.getInstance();
+    final saved = _prefs.getString('lang');
+    if (saved != null && kLanguages.containsKey(saved)) {
+      lang = saved;
+    } else {
+      final sys = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+      lang = kLanguages.containsKey(sys) ? sys : 'en';
+    }
+    final raw = _prefs.getStringList('history') ?? [];
+    history = raw
+        .map((e) => ScanItem.fromJson(jsonDecode(e) as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> setLang(String code) async {
+    lang = code;
+    await _prefs.setString('lang', code);
+    notifyListeners();
+  }
+
+  Future<void> _save() => _prefs.setStringList(
+        'history',
+        history.map((e) => jsonEncode(e.toJson())).toList(),
+      );
+
+  Future<void> addScan(String text) async {
+    history.insert(0, ScanItem(text, DateTime.now()));
+    if (history.length > 50) history.removeLast();
+    await _save();
+    notifyListeners();
+  }
+
+  Future<void> removeAt(int i) async {
+    history.removeAt(i);
+    await _save();
+    notifyListeners();
+  }
+
+  Future<void> clearHistory() async {
+    history.clear();
+    await _save();
+    notifyListeners();
+  }
+}
+
+final AppState appState = AppState();
+
+String t(String key) => tr(appState.lang, key);
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await appState.load();
+  runApp(const TextLensApp());
+}
+
+class TextLensApp extends StatelessWidget {
+  const TextLensApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Sports Live',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.green,
-          brightness: Brightness.dark,
-        ),
-      ),
-      home: const HomeScreen(),
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'TextLens',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            useMaterial3: true,
+            colorScheme: ColorScheme.fromSeed(seedColor: kPrimary),
+            scaffoldBackgroundColor: const Color(0xFFF6F7FC),
+          ),
+          builder: (context, child) => Directionality(
+            textDirection:
+                appState.lang == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+            child: child!,
+          ),
+          home: const HomeScreen(),
+        );
+      },
     );
   }
+}
+
+void showLanguageSheet(BuildContext context) {
+  showModalBottomSheet<void>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              t('language'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+          ),
+          for (final e in kLanguages.entries)
+            ListTile(
+              title: Text(e.value),
+              trailing: appState.lang == e.key
+                  ? const Icon(Icons.check, color: kPrimary)
+                  : null,
+              onTap: () {
+                appState.setLang(e.key);
+                Navigator.pop(ctx);
+              },
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 class HomeScreen extends StatefulWidget {
@@ -71,222 +148,259 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  String _selected = 'All';
+  final ImagePicker _picker = ImagePicker();
+  bool _busy = false;
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _scan(ImageSource source) async {
+    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final file = await _picker.pickImage(source: source);
+      if (file == null) return;
+      setState(() => _busy = true);
+      final result =
+          await recognizer.processImage(InputImage.fromFilePath(file.path));
+      final text = result.text.trim();
+      if (!mounted) return;
+      if (text.isEmpty) {
+        _snack(t('no_text'));
+      } else {
+        await appState.addScan(text);
+        if (!mounted) return;
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => ResultScreen(text: text)),
+        );
+      }
+    } catch (e) {
+      if (mounted) _snack('Error: $e');
+    } finally {
+      await recognizer.close();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _date(DateTime d) => '${d.day}/${d.month}/${d.year}';
 
   @override
   Widget build(BuildContext context) {
-    final categories = ['All', ...{for (final c in channels) c.category}];
-    final visible = _selected == 'All'
-        ? channels
-        : channels.where((c) => c.category == _selected).toList();
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Sports Live')),
-      body: Column(
-        children: [
-          SizedBox(
-            height: 56,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              itemCount: categories.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, i) => ChoiceChip(
-                label: Text(categories[i]),
-                selected: _selected == categories[i],
-                onSelected: (_) => setState(() => _selected = categories[i]),
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) {
+        final history = appState.history;
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text(
+              'TextLens',
+              style: TextStyle(fontWeight: FontWeight.bold, color: kPrimary),
+            ),
+            backgroundColor: const Color(0xFFF6F7FC),
+            actions: [
+              IconButton(
+                tooltip: t('language'),
+                icon: const Icon(Icons.language),
+                onPressed: () => showLanguageSheet(context),
               ),
-            ),
+            ],
           ),
-          Expanded(
-            child: ListView.builder(
-              itemCount: visible.length,
-              itemBuilder: (_, i) {
-                final ch = visible[i];
-                return ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.live_tv)),
-                  title: Text(ch.name),
-                  subtitle: Text('${ch.category} • ${ch.servers.length} server'),
-                  trailing: const Icon(Icons.play_arrow),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => PlayerScreen(channel: ch)),
+          body: Stack(
+            children: [
+              ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: kPrimary,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          t('tagline'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: kPrimary,
+                            minimumSize: const Size.fromHeight(50),
+                          ),
+                          onPressed:
+                              _busy ? null : () => _scan(ImageSource.camera),
+                          child: Text(t('camera')),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF5B50E0),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size.fromHeight(50),
+                          ),
+                          onPressed:
+                              _busy ? null : () => _scan(ImageSource.gallery),
+                          child: Text(t('gallery')),
+                        ),
+                      ],
+                    ),
                   ),
-                );
-              },
-            ),
+                  const SizedBox(height: 8),
+                  Text(
+                    t('note'),
+                    style: const TextStyle(color: Color(0xFF5B6082), fontSize: 12),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        t('recent'),
+                        style: const TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.bold),
+                      ),
+                      if (history.isNotEmpty)
+                        TextButton(
+                          onPressed: appState.clearHistory,
+                          child: Text(t('clear')),
+                        ),
+                    ],
+                  ),
+                  if (history.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: Text(t('empty'))),
+                    ),
+                  for (int i = 0; i < history.length; i++)
+                    Card(
+                      elevation: 0,
+                      color: Colors.white,
+                      child: ListTile(
+                        title: Text(
+                          history[i].text,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(_date(history[i].time)),
+                        trailing: IconButton(
+                          tooltip: t('delete'),
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () => appState.removeAt(i),
+                        ),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ResultScreen(text: history[i].text),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              if (_busy)
+                Container(
+                  color: Colors.black54,
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CircularProgressIndicator(color: Colors.white),
+                        const SizedBox(height: 12),
+                        Text(
+                          t('scanning'),
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
-class PlayerScreen extends StatefulWidget {
-  final Channel channel;
-  const PlayerScreen({super.key, required this.channel});
+class ResultScreen extends StatefulWidget {
+  final String text;
+  const ResultScreen({super.key, required this.text});
 
   @override
-  State<PlayerScreen> createState() => _PlayerScreenState();
+  State<ResultScreen> createState() => _ResultScreenState();
 }
 
-class _PlayerScreenState extends State<PlayerScreen> {
-  VideoPlayerController? _video;
-  ChewieController? _chewie;
-  int _server = 0;
-  bool _loading = true;
-  bool _switching = false;
-  String? _error;
-
-  int get _count => widget.channel.servers.length;
+class _ResultScreenState extends State<ResultScreen> {
+  late final TextEditingController _controller;
 
   @override
   void initState() {
     super.initState();
-    _load(0);
-  }
-
-  Future<void> _releasePlayer() async {
-    final oldChewie = _chewie;
-    final oldVideo = _video;
-    _chewie = null;
-    _video = null;
-    oldVideo?.removeListener(_onVideoUpdate);
-    oldChewie?.dispose();
-    await oldVideo?.dispose();
-  }
-
-  Future<void> _load(int index, {int tried = 0}) async {
-    if (!mounted) return;
-    setState(() {
-      _server = index;
-      _loading = true;
-      _error = null;
-    });
-    await _releasePlayer();
-
-    final controller = VideoPlayerController.networkUrl(
-      Uri.parse(widget.channel.servers[index]),
-    );
-
-    try {
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      controller.addListener(_onVideoUpdate);
-      _video = controller;
-      _chewie = ChewieController(
-        videoPlayerController: controller,
-        autoPlay: true,
-        isLive: true,
-        allowFullScreen: true,
-        allowMuting: true,
-        allowPlaybackSpeedChanging: false,
-        errorBuilder: (_, msg) => Center(child: Text('Error: $msg')),
-      );
-      _switching = false;
-      setState(() => _loading = false);
-    } catch (_) {
-      await controller.dispose();
-      if (!mounted) return;
-      if (tried + 1 < _count) {
-        _load((index + 1) % _count, tried: tried + 1);
-      } else {
-        _switching = false;
-        setState(() {
-          _loading = false;
-          _error = 'কোনো সার্ভারই চালু হয়নি। ইন্টারনেট চেক করে আবার চেষ্টা করুন।';
-        });
-      }
-    }
-  }
-
-  void _onVideoUpdate() {
-    final v = _video;
-    if (v == null || _switching) return;
-    if (v.value.hasError && _count > 1) {
-      _switching = true;
-      _load((_server + 1) % _count, tried: 1);
-    }
+    _controller = TextEditingController(text: widget.text);
   }
 
   @override
   void dispose() {
-    _video?.removeListener(_onVideoUpdate);
-    _chewie?.dispose();
-    _video?.dispose();
+    _controller.dispose();
     super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: _controller.text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(t('copied'))));
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.channel.name)),
-      body: Column(
-        children: [
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: ColoredBox(
-              color: Colors.black,
-              child: _buildPlayerArea(),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'সার্ভার বদলান',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (context, _) {
+        return Scaffold(
+          appBar: AppBar(title: Text(t('result'))),
+          body: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
               children: [
-                for (int i = 0; i < _count; i++)
-                  ChoiceChip(
-                    label: Text('Server ${i + 1}'),
-                    selected: _server == i,
-                    onSelected: (_) => _load(i, tried: _count - 1),
+                Expanded(
+                  child: TextField(
+                    controller: _controller,
+                    maxLines: null,
+                    expands: true,
+                    textAlignVertical: TextAlignVertical.top,
+                    decoration: InputDecoration(
+                      hintText: t('edit_hint'),
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
                   ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                  onPressed: _copy,
+                  child: Text(t('copy')),
+                ),
               ],
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
-  }
-
-  Widget _buildPlayerArea() {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(_error!, textAlign: TextAlign.center),
-            ),
-            FilledButton(
-              onPressed: () => _load(0),
-              child: const Text('আবার চেষ্টা করুন'),
-            ),
-          ],
-        ),
-      );
-    }
-    final c = _chewie;
-    return c == null ? const SizedBox() : Chewie(controller: c);
   }
 }
