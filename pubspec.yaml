@@ -1,5 +1,5 @@
-name: sports_live
-description: Live sports streaming app with server switching.
+name: textlens
+description: Scan any text from images and copy it in one tap.
 publish_to: "none"
 version: 1.0.0+1
 
@@ -9,8 +9,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  video_player: ^2.9.2
-  chewie: ^1.8.5
+  google_mlkit_text_recognition: any
+  image_picker: ^1.1.2
+  shared_preferences: ^2.3.2
 
 dev_dependencies:
   flutter_test:
