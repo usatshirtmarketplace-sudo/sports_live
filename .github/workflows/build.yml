@@ -40,10 +40,11 @@ jobs:
 
       - name: Build release APK
         working-directory: build_app
-        run: flutter build apk --release
+        run: flutter build apk --release --no-shrink
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: textlens-apk
           path: build_app/build/app/outputs/flutter-apk/app-release.apk
+          
