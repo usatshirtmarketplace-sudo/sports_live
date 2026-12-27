@@ -47,4 +47,3 @@ jobs:
         with:
           name: textlens-apk
           path: build_app/build/app/outputs/flutter-apk/app-release.apk
-          
